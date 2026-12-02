@@ -56,6 +56,10 @@ class Functional(TestBaseMixin):
         self.assertEqual(logits_shape, gradients.shape)
         self.assertEqual(gradients, ref_gradients, atol=atol, rtol=rtol)
 
+    def test_overdrive_transposed_batch(self):
+        waveform = torch.rand(2, 3, 16, dtype=self.dtype, device=self.device).transpose(0, 1)
+        self.assertEqual(F.overdrive(waveform), F.overdrive(waveform.contiguous()))
+
     def test_lfilter_simple(self):
         """
         Create a very basic signal,

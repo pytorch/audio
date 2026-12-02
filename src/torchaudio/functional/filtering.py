@@ -1173,7 +1173,7 @@ def overdrive(waveform: Tensor, gain: float = 20, colour: float = 20) -> Tensor:
     device, dtype = waveform.device, waveform.dtype
 
     # convert to 2D (..,time)
-    waveform = waveform.view(-1, actual_shape[-1])
+    waveform = waveform.reshape(-1, actual_shape[-1])
 
     gain = _dB2Linear(gain)
     colour = colour / 200
