@@ -290,7 +290,11 @@ def save_with_torchcodec(
     if not isinstance(src, torch.Tensor):
         raise ValueError(f"Expected src to be a torch.Tensor, got {type(src)}")
 
-    if src.dtype != torch.float32:
+    # TorchCodec wants float32 in [-1, 1]. Signed integer tensors are PCM
+    # sample values, so scale them by the dtype maximum before that cast.
+    if src.dtype in (torch.int8, torch.int16, torch.int32, torch.int64):
+        src = src.float() / torch.iinfo(src.dtype).max
+    elif src.dtype != torch.float32:
         src = src.float()
 
     if sample_rate <= 0:
