@@ -172,6 +172,28 @@ class Tester(common_utils.TorchaudioTestCase):
 
         self.assertEqual(torch_mfcc_norm_none, norm_check)
 
+    def test_mfcc_top_db(self):
+        """A loud suffix must not change earlier frames when the clamp is off."""
+        sample_rate, hop, win, n_fft = 16000, 160, 400, 512
+        generator = torch.Generator().manual_seed(0)
+        quiet = 0.001 * torch.randn(hop * 200 + win, generator=generator)
+        loud = torch.cat([quiet, 50.0 * torch.randn(hop * 100, generator=generator)])
+        melkwargs = {"n_fft": n_fft, "win_length": win, "hop_length": hop, "center": False, "n_mels": 26}
+
+        default = torchaudio.transforms.MFCC(sample_rate=sample_rate, n_mfcc=13, melkwargs=melkwargs)
+        self.assertEqual(default.top_db, 80.0)
+        alone = default(quiet)
+        changed = (alone - default(loud)[:, : alone.shape[1]]).abs().max()
+        self.assertGreater(changed, 1.0)
+
+        unclamped = torchaudio.transforms.MFCC(sample_rate=sample_rate, n_mfcc=13, melkwargs=melkwargs, top_db=None)
+        self.assertIsNone(unclamped.top_db)
+        alone = unclamped(quiet)
+        unchanged = (alone - unclamped(loud)[:, : alone.shape[1]]).abs().max()
+        self.assertEqual(unchanged, 0)
+        with self.assertRaises(ValueError):
+            torchaudio.transforms.MFCC(sample_rate=sample_rate, top_db=-1)
+
     def test_lfcc_defaults(self):
         """Check default settings for LFCC transform."""
         sample_rate = 16000
@@ -222,6 +244,24 @@ class Tester(common_utils.TorchaudioTestCase):
         norm_check[:, 1:, :] *= math.sqrt(n_filter / 2) * 2
 
         self.assertEqual(torch_lfcc_norm_none, norm_check)
+
+    def test_lfcc_top_db(self):
+        sample_rate, hop, win, n_fft = 16000, 160, 400, 512
+        generator = torch.Generator().manual_seed(0)
+        quiet = 0.001 * torch.randn(hop * 200 + win, generator=generator)
+        loud = torch.cat([quiet, 50.0 * torch.randn(hop * 100, generator=generator)])
+        speckwargs = {"n_fft": n_fft, "win_length": win, "hop_length": hop, "center": False}
+
+        default = torchaudio.transforms.LFCC(sample_rate=sample_rate, n_lfcc=13, speckwargs=speckwargs)
+        self.assertEqual(default.top_db, 80.0)
+        alone = default(quiet)
+        changed = (alone - default(loud)[:, : alone.shape[1]]).abs().max()
+        self.assertGreater(changed, 1.0)
+
+        unclamped = torchaudio.transforms.LFCC(sample_rate=sample_rate, n_lfcc=13, speckwargs=speckwargs, top_db=None)
+        alone = unclamped(quiet)
+        unchanged = (alone - unclamped(loud)[:, : alone.shape[1]]).abs().max()
+        self.assertEqual(unchanged, 0)
 
     def test_resample_size(self):
         input_path = common_utils.get_asset_path("sinewave.wav")
