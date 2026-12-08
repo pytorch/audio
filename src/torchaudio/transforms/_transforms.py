@@ -653,6 +653,8 @@ class MFCC(torch.nn.Module):
         norm (str, optional): norm to use. (Default: ``"ortho"``)
         log_mels (bool, optional): whether to use log-mel spectrograms instead of db-scaled. (Default: ``False``)
         melkwargs (dict or None, optional): arguments for MelSpectrogram. (Default: ``None``)
+        top_db (float or None, optional): minimum negative cut-off in decibels passed to
+            ``AmplitudeToDB``. ``None`` disables the clamp. (Default: ``80.0``)
 
     Example
         >>> waveform, sample_rate = torchaudio.load("test.wav", normalize=True)
@@ -677,6 +679,7 @@ class MFCC(torch.nn.Module):
         norm: str = "ortho",
         log_mels: bool = False,
         melkwargs: Optional[dict] = None,
+        top_db: Optional[float] = 80.0,
     ) -> None:
         super(MFCC, self).__init__()
         supported_dct_types = [2]
@@ -686,7 +689,7 @@ class MFCC(torch.nn.Module):
         self.n_mfcc = n_mfcc
         self.dct_type = dct_type
         self.norm = norm
-        self.top_db = 80.0
+        self.top_db = top_db
         self.amplitude_to_DB = AmplitudeToDB("power", self.top_db)
 
         melkwargs = melkwargs or {}
@@ -743,6 +746,8 @@ class LFCC(torch.nn.Module):
         norm (str, optional): norm to use. (Default: ``"ortho"``)
         log_lf (bool, optional): whether to use log-lf spectrograms instead of db-scaled. (Default: ``False``)
         speckwargs (dict or None, optional): arguments for Spectrogram. (Default: ``None``)
+        top_db (float or None, optional): minimum negative cut-off in decibels passed to
+            ``AmplitudeToDB``. ``None`` disables the clamp. (Default: ``80.0``)
 
     Example
         >>> waveform, sample_rate = torchaudio.load("test.wav", normalize=True)
@@ -770,6 +775,7 @@ class LFCC(torch.nn.Module):
         norm: str = "ortho",
         log_lf: bool = False,
         speckwargs: Optional[dict] = None,
+        top_db: Optional[float] = 80.0,
     ) -> None:
         super(LFCC, self).__init__()
         supported_dct_types = [2]
@@ -782,7 +788,7 @@ class LFCC(torch.nn.Module):
         self.n_lfcc = n_lfcc
         self.dct_type = dct_type
         self.norm = norm
-        self.top_db = 80.0
+        self.top_db = top_db
         self.amplitude_to_DB = AmplitudeToDB("power", self.top_db)
 
         speckwargs = speckwargs or {}
