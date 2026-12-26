@@ -59,6 +59,18 @@ class TransformsTestBase(TestBaseMixin):
         assert _get_ratio(relative_diff < 1e-3) > 5e-3
         assert _get_ratio(relative_diff < 1e-5) > 1e-5
 
+    def test_inverse_melscale_default_melspectrogram_filterbanks(self):
+        # Default MelSpectrogram uses n_fft=400 and n_mels=128, whose filterbank is rank-deficient.
+        n_fft = 400
+        n_mels = 128
+        sample_rate = 16000
+        n_stft = n_fft // 2 + 1
+        mel = torch.rand(1, n_mels, 16, device=self.device, dtype=self.dtype)
+        transform = T.InverseMelScale(n_stft, n_mels=n_mels, sample_rate=sample_rate).to(self.device, self.dtype)
+        result = transform(mel)
+        self.assertEqual(result.shape, (1, n_stft, 16))
+        self.assertTrue(torch.isfinite(result).all())
+
     @nested_params(
         ["sinc_interp_hann", "sinc_interp_kaiser"],
         [16000, 44100],

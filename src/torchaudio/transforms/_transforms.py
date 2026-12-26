@@ -505,7 +505,16 @@ class InverseMelScale(torch.nn.Module):
         if self.n_mels != n_mels:
             raise ValueError("Expected an input with {} mel bins. Found: {}".format(self.n_mels, n_mels))
 
-        specgram = torch.relu(torch.linalg.lstsq(self.fb.transpose(-1, -2)[None], melspec, driver=self.driver).solution)
+        fb_t = self.fb.transpose(-1, -2)[None]
+        try:
+            solution = torch.linalg.lstsq(fb_t, melspec, driver=self.driver).solution
+        except RuntimeError:
+            # Default "gels" requires a full-rank matrix. Mel filterbanks from the
+            # default MelSpectrogram (n_fft=400, n_mels=128) are rank-deficient.
+            if self.driver != "gels":
+                raise
+            solution = torch.linalg.lstsq(fb_t, melspec, driver="gelsd").solution
+        specgram = torch.relu(solution)
 
         # unpack batch
         specgram = specgram.view(shape[:-2] + (freq, time))
