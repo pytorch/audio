@@ -43,7 +43,7 @@ __global__ void ComputeLogProbs(
 
   Indexer3D indexer(maxT, maxU);
 
-  int idx = indexer(bTgt, t, u);
+  int64_t idx = indexer(bTgt, t, u);
 
   // skip: log_prob(b, t, u).skip() = logits(b, t, u, blank) - denom(b, t, u).
   logProbs[(idx << 1) + LOG_PROBS_SKIP_IDX] =

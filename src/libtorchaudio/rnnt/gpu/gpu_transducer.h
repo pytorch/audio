@@ -33,7 +33,7 @@ inline void gpuAssert(
 template <typename DTYPE, typename CAST_DTYPE>
 status_t LogSumExp2D(
     cudaStream_t stream,
-    int N,
+    int64_t N,
     int D,
     const DTYPE* logits, // [N, D]
     CAST_DTYPE* outputs) {
@@ -107,7 +107,7 @@ status_t Compute(
   { // compute denominators.
     status_t status = LogSumExp2D<DTYPE, CAST_DTYPE>(
         /*stream=*/stream,
-        /*N=*/B * H * max_T * max_U,
+        /*N=*/static_cast<int64_t>(B) * H * max_T * max_U,
         /*D=*/D,
         /*logits=*/logits,
         /*denominators=*/workspace.GetPointerToDenominators());
@@ -231,7 +231,7 @@ status_t ComputeAlphas(
   { // compute denominators.
     status_t status = LogSumExp2D<DTYPE, CAST_DTYPE>(
         /*stream=*/stream,
-        /*N=*/B * H * max_T * max_U,
+        /*N=*/static_cast<int64_t>(B) * H * max_T * max_U,
         /*D=*/D,
         /*logits=*/logits,
         /*denominators=*/workspace.GetPointerToDenominators());
@@ -320,7 +320,7 @@ status_t ComputeBetas(
   { // compute denominators.
     status_t status = LogSumExp2D<DTYPE, CAST_DTYPE>(
         /*stream=*/stream,
-        /*N=*/B * H * max_T * max_U,
+        /*N=*/static_cast<int64_t>(B) * H * max_T * max_U,
         /*D=*/D,
         /*logits=*/logits,
         /*denominators=*/workspace.GetPointerToDenominators());

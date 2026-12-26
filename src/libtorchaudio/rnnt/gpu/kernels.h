@@ -40,10 +40,10 @@ HOST_AND_DEVICE void ComputeGradientsElement(
     if (gradients == logits && t < maxT && u < maxU) {
       // gradients and logits are pointing to the same memory location
       Indexer3D idxr3(maxT, maxU);
-      int idx_b_t_u_zero = idxr3(bTgt, t, u);
+      int64_t idx_b_t_u_zero = idxr3(bTgt, t, u);
       if (idx_b_t_u_zero != -1) {
-        int start = idx_b_t_u_zero * D;
-        for (int b_t_u_d = start; b_t_u_d < start + D; ++b_t_u_d) {
+        int64_t start = idx_b_t_u_zero * D;
+        for (int64_t b_t_u_d = start; b_t_u_d < start + D; ++b_t_u_d) {
           gradients[b_t_u_d] = 0;
         }
       }
@@ -51,12 +51,12 @@ HOST_AND_DEVICE void ComputeGradientsElement(
     return;
   }
 
-  int costIdx = bTgt * maxT * maxU;
+  int64_t costIdx = static_cast<int64_t>(bTgt) * maxT * maxU;
   CAST_DTYPE cost = -(betas[costIdx]);
 
   Indexer2D idxr2(maxU - 1);
 
-  int idx_b_t_u, idx_b_t_up1, idx_b_tp1_u;
+  int64_t idx_b_t_u, idx_b_t_up1, idx_b_tp1_u;
   Indexer3D idxr3(maxT, maxU);
   idx_b_t_u = idxr3(bTgt, t, u);
   idx_b_t_up1 = idxr3(bTgt, t, u + 1);
@@ -68,7 +68,7 @@ HOST_AND_DEVICE void ComputeGradientsElement(
 
   if (isinf(cost) || isnan(cost)) {
     for (int d = 0; d < D; ++d) {
-      int b_t_u_d = idx_b_t_u * D + d;
+      int64_t b_t_u_d = idx_b_t_u * D + d;
       gradients[b_t_u_d] = 0;
     }
     return;
@@ -76,7 +76,7 @@ HOST_AND_DEVICE void ComputeGradientsElement(
 
   CAST_DTYPE c = alphas[idx_b_t_u] + cost - denominators[idx_b_t_u];
   for (int d = 0; d < D; ++d) {
-    int b_t_u_d = idx_b_t_u * D + d;
+    int64_t b_t_u_d = idx_b_t_u * D + d;
     CAST_DTYPE g = CAST_DTYPE(logits[b_t_u_d]) + c;
 
     if (fusedLogSmax) {

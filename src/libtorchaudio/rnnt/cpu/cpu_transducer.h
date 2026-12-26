@@ -37,7 +37,7 @@ status_t Compute(
 
   { // compute denominators.
     LogSumExp2D<DTYPE, CAST_DTYPE>(
-        /*N=*/B * maxT * maxU,
+        /*N=*/static_cast<int64_t>(B) * maxT * maxU,
         /*D=*/D,
         /*logits=*/logits,
         /*denominators=*/workspace.GetPointerToDenominators());
@@ -100,7 +100,7 @@ status_t ComputeAlphas(
 
   { // compute denominators.
     LogSumExp2D<DTYPE, CAST_DTYPE>(
-        /*N=*/B * maxT * maxU,
+        /*N=*/static_cast<int64_t>(B) * maxT * maxU,
         /*D=*/D,
         /*logits=*/logits,
         /*denominators=*/workspace.GetPointerToDenominators());
@@ -149,7 +149,7 @@ status_t ComputeBetas(
 
   { // compute denominators.
     LogSumExp2D<DTYPE, CAST_DTYPE>(
-        /*N=*/B * maxT * maxU,
+        /*N=*/static_cast<int64_t>(B) * maxT * maxU,
         /*D=*/D,
         /*logits=*/logits,
         /*denominators=*/workspace.GetPointerToDenominators());

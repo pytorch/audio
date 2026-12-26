@@ -5,6 +5,7 @@
 #include <libtorchaudio/rnnt/types.h>
 #include <torch/headeronly/util/Exception.h>
 
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -69,8 +70,8 @@ class TensorView {
 };
 
 template <typename DTYPE, typename CAST_DTYPE>
-status_t LogSumExp2D(int N, int D, const DTYPE* logits, CAST_DTYPE* outputs) {
-  for (int i = 0; i < N * D; i += D) {
+status_t LogSumExp2D(int64_t N, int D, const DTYPE* logits, CAST_DTYPE* outputs) {
+  for (int64_t i = 0; i < N * D; i += D) {
     CAST_DTYPE max = logits[i];
     for (int j = 1; j < D; ++j) {
       max = std::max(max, CAST_DTYPE(logits[i + j]));
@@ -138,13 +139,13 @@ status_t ComputeLogProbs(
   const int& D = options.numTargets_;
   for (int b = 0; b < B; ++b) {
     seqLogits.push_back(
-        TensorView<const DTYPE>({maxT, maxU, D}, logits + b * maxT * maxU * D));
+        TensorView<const DTYPE>({maxT, maxU, D}, logits + static_cast<int64_t>(b) * maxT * maxU * D));
     seqTargets.push_back(targets + b * (maxU - 1));
     seqDenoms.push_back(TensorView<const CAST_DTYPE>(
-        {maxT, maxU}, denominators + b * maxT * maxU));
+        {maxT, maxU}, denominators + static_cast<int64_t>(b) * maxT * maxU));
     seqlogProbs.push_back(TensorView<LogProbs<CAST_DTYPE>>(
         {maxT, maxU},
-        reinterpret_cast<LogProbs<CAST_DTYPE>*>(logProbs) + b * maxT * maxU));
+        reinterpret_cast<LogProbs<CAST_DTYPE>*>(logProbs) + static_cast<int64_t>(b) * maxT * maxU));
   }
 
   //#pragma omp parallel for
@@ -272,11 +273,11 @@ void ComputeAlphasBetas(
         {maxT, maxU},
         reinterpret_cast<LogProbs<CAST_DTYPE>*>(
             const_cast<CAST_DTYPE*>(logProbs)) +
-            b * maxT * maxU));
+            static_cast<int64_t>(b) * maxT * maxU));
     seq_alphas.push_back(
-        TensorView<CAST_DTYPE>({maxT, maxU}, alphas + b * maxT * maxU));
+        TensorView<CAST_DTYPE>({maxT, maxU}, alphas + static_cast<int64_t>(b) * maxT * maxU));
     seq_betas.push_back(
-        TensorView<CAST_DTYPE>({maxT, maxU}, betas + b * maxT * maxU));
+        TensorView<CAST_DTYPE>({maxT, maxU}, betas + static_cast<int64_t>(b) * maxT * maxU));
   }
 
   std::vector<CAST_DTYPE> scores(B << 1);
@@ -429,16 +430,16 @@ void ComputeGradients(
   const int& D = options.numTargets_;
   for (int b = 0; b < B; ++b) {
     seqLogits.push_back(
-        TensorView<const DTYPE>({maxT, maxU, D}, logits + b * maxT * maxU * D));
+        TensorView<const DTYPE>({maxT, maxU, D}, logits + static_cast<int64_t>(b) * maxT * maxU * D));
     seqTargets.push_back(targets + b * (maxU - 1));
     seqDenoms.push_back(TensorView<const CAST_DTYPE>(
-        {maxT, maxU}, denominators + b * maxT * maxU));
+        {maxT, maxU}, denominators + static_cast<int64_t>(b) * maxT * maxU));
     seq_alphas.push_back(
-        TensorView<const CAST_DTYPE>({maxT, maxU}, alphas + b * maxT * maxU));
+        TensorView<const CAST_DTYPE>({maxT, maxU}, alphas + static_cast<int64_t>(b) * maxT * maxU));
     seq_betas.push_back(
-        TensorView<const CAST_DTYPE>({maxT, maxU}, betas + b * maxT * maxU));
+        TensorView<const CAST_DTYPE>({maxT, maxU}, betas + static_cast<int64_t>(b) * maxT * maxU));
     seq_gradients.push_back(
-        TensorView<DTYPE>({maxT, maxU, D}, gradients + b * maxT * maxU * D));
+        TensorView<DTYPE>({maxT, maxU, D}, gradients + static_cast<int64_t>(b) * maxT * maxU * D));
   }
 
   //#pragma omp parallel for
@@ -475,9 +476,9 @@ void ComputeAlphas(
         {maxT, maxU},
         reinterpret_cast<LogProbs<CAST_DTYPE>*>(
             const_cast<CAST_DTYPE*>(logProbs)) +
-            b * maxT * maxU));
+            static_cast<int64_t>(b) * maxT * maxU));
     seq_alphas.push_back(
-        TensorView<CAST_DTYPE>({maxT, maxU}, alphas + b * maxT * maxU));
+        TensorView<CAST_DTYPE>({maxT, maxU}, alphas + static_cast<int64_t>(b) * maxT * maxU));
   }
 
   //#pragma omp parallel for
@@ -510,9 +511,9 @@ void ComputeBetas(
         {maxT, maxU},
         reinterpret_cast<LogProbs<CAST_DTYPE>*>(
             const_cast<CAST_DTYPE*>(logProbs)) +
-            b * maxT * maxU));
+            static_cast<int64_t>(b) * maxT * maxU));
     seq_betas.push_back(
-        TensorView<CAST_DTYPE>({maxT, maxU}, betas + b * maxT * maxU));
+        TensorView<CAST_DTYPE>({maxT, maxU}, betas + static_cast<int64_t>(b) * maxT * maxU));
   }
 
   //#pragma omp parallel for
