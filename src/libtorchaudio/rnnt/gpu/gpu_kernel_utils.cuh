@@ -2,6 +2,8 @@
 
 #ifdef USE_CUDA
 
+#include <cstdint>
+
 #include <libtorchaudio/rnnt/gpu/math.cuh>
 
 namespace torchaudio {
@@ -15,7 +17,7 @@ __global__ void ReduceMax2D(
   __shared__ CAST_DTYPE shared[NUM_THREADS];
 
   // each thread reduces one matrix row
-  int offset = blockIdx.x * dim; // [n, 0]
+  int64_t offset = static_cast<int64_t>(blockIdx.x) * dim; // [n, 0]
   CAST_DTYPE val = inputs[offset]; // default = inputs(n, 0)
   for (int d = threadIdx.x; d < dim; d += NUM_THREADS) {
     CAST_DTYPE next = inputs[offset + d];
@@ -67,7 +69,7 @@ __global__ void ReduceLogSumExpGivenMax2D(
   CAST_DTYPE max = outputs[blockIdx.x];
   CAST_DTYPE val = 0;
 
-  int offset = blockIdx.x * dim;
+  int64_t offset = static_cast<int64_t>(blockIdx.x) * dim;
   for (int d = threadIdx.x; d < dim; d += NUM_THREADS) {
     val = val + std::exp(CAST_DTYPE(inputs[offset + d]) - max);
   }

@@ -5,6 +5,7 @@
 #endif // USE_CUDA
 
 #include <libtorchaudio/rnnt/types.h>
+#include <cstdint>
 #include <ostream>
 
 namespace torchaudio {
@@ -59,12 +60,12 @@ struct Options {
         numTargets_(0),
         fusedLogSmax_(true) {}
 
-  int BU() const {
-    return batchSize_ * maxTgtLen_ * nHypos_;
+  int64_t BU() const {
+    return static_cast<int64_t>(batchSize_) * maxTgtLen_ * nHypos_;
   }
 
-  int BTU() const {
-    return batchSize_ * maxSrcLen_ * maxTgtLen_ * nHypos_;
+  int64_t BTU() const {
+    return static_cast<int64_t>(batchSize_) * maxSrcLen_ * maxTgtLen_ * nHypos_;
   }
 
   friend std::ostream& operator<<(std::ostream& os, const Options& options) {

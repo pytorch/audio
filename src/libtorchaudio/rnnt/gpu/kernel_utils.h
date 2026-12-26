@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cassert>
+#include <cstdint>
 
 #include <libtorchaudio/rnnt/gpu/math.cuh>
 
@@ -22,8 +23,8 @@ struct Indexer2D {
 
   FORCE_INLINE HOST_AND_DEVICE Indexer2D(const int& size2) : size2_(size2) {}
 
-  FORCE_INLINE HOST_AND_DEVICE int operator()(int index1, int index2) {
-    return index1 * size2_ + index2;
+  FORCE_INLINE HOST_AND_DEVICE int64_t operator()(int index1, int index2) {
+    return static_cast<int64_t>(index1) * size2_ + index2;
   }
 };
 
@@ -34,11 +35,11 @@ struct Indexer3D {
   FORCE_INLINE HOST_AND_DEVICE Indexer3D(const int& size2, const int& size3)
       : size2_(size2), size3_(size3) {}
 
-  FORCE_INLINE HOST_AND_DEVICE int operator()(
+  FORCE_INLINE HOST_AND_DEVICE int64_t operator()(
       int index1,
       int index2,
       int index3) {
-    return (index1 * size2_ + index2) * size3_ + index3;
+    return (static_cast<int64_t>(index1) * size2_ + index2) * size3_ + index3;
   }
 };
 
@@ -53,12 +54,14 @@ struct Indexer4D {
       const int& size4)
       : size2_(size2), size3_(size3), size4_(size4) {}
 
-  HOST_AND_DEVICE int operator()(
+  HOST_AND_DEVICE int64_t operator()(
       int index1,
       int index2,
       int index3,
       int index4) {
-    return ((index1 * size2_ + index2) * size3_ + index3) * size4_ + index4;
+    return ((static_cast<int64_t>(index1) * size2_ + index2) * size3_ + index3) *
+        size4_ +
+        index4;
   }
 };
 
