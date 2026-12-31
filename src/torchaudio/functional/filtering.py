@@ -1,3 +1,4 @@
+import contextlib
 import math
 import warnings
 from typing import Optional
@@ -11,6 +12,21 @@ from torchaudio._extension import _IS_TORCHAUDIO_EXT_AVAILABLE
 
 def _dB2Linear(x: float) -> float:
     return math.exp(x * math.log(10) / 20.0)
+
+
+def _get_filter_dtype(dtype: torch.dtype) -> torch.dtype:
+    if dtype == torch.float16 or dtype == torch.bfloat16:
+        return torch.float32
+    return dtype
+
+
+@contextlib.contextmanager
+def _disable_autocast(device_type: str):
+    if torch.amp.is_autocast_available(device_type) and torch.is_autocast_enabled(device_type):
+        with torch.amp.autocast(device_type=device_type, enabled=False):
+            yield
+    else:
+        yield
 
 
 def _generate_wave_table(
@@ -87,7 +103,7 @@ def allpass_biquad(waveform: Tensor, sample_rate: int, central_freq: float, Q: f
         - http://sox.sourceforge.net/sox.html
         - https://www.w3.org/2011/audio/audio-eq-cookbook.html#APF
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     central_freq = torch.as_tensor(central_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
@@ -134,7 +150,7 @@ def band_biquad(
         - http://sox.sourceforge.net/sox.html
         - https://www.w3.org/2011/audio/audio-eq-cookbook.html#APF
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     central_freq = torch.as_tensor(central_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
@@ -186,7 +202,7 @@ def bandpass_biquad(
         - http://sox.sourceforge.net/sox.html
         - https://www.w3.org/2011/audio/audio-eq-cookbook.html#APF
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     central_freq = torch.as_tensor(central_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
@@ -224,7 +240,7 @@ def bandreject_biquad(waveform: Tensor, sample_rate: int, central_freq: float, Q
         - http://sox.sourceforge.net/sox.html
         - https://www.w3.org/2011/audio/audio-eq-cookbook.html#APF
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     central_freq = torch.as_tensor(central_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
@@ -268,7 +284,7 @@ def bass_biquad(
         - http://sox.sourceforge.net/sox.html
         - https://www.w3.org/2011/audio/audio-eq-cookbook.html#APF
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     central_freq = torch.as_tensor(central_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
@@ -316,7 +332,7 @@ def biquad(waveform: Tensor, b0: float, b1: float, b2: float, a0: float, a1: flo
     """
 
     device = waveform.device
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
 
     b0 = torch.as_tensor(b0, dtype=dtype, device=device).view(1)
     b1 = torch.as_tensor(b1, dtype=dtype, device=device).view(1)
@@ -650,7 +666,7 @@ def equalizer_biquad(
     Returns:
         Tensor: Waveform of dimension of `(..., time)`
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     center_freq = torch.as_tensor(center_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
@@ -699,6 +715,10 @@ def filtfilt(
         Tensor: Waveform with dimension of either `(..., num_filters, time)` if ``a_coeffs`` and ``b_coeffs``
         are 2D Tensors, or `(..., time)` otherwise.
     """
+    orig_dtype = waveform.dtype
+    compute_dtype = _get_filter_dtype(orig_dtype)
+    if waveform.dtype != compute_dtype:
+        waveform = waveform.to(compute_dtype)
     forward_filtered = lfilter(waveform, a_coeffs, b_coeffs, clamp=False, batching=True)
     backward_filtered = lfilter(
         forward_filtered.flip(-1),
@@ -707,6 +727,8 @@ def filtfilt(
         clamp=clamp,
         batching=True,
     ).flip(-1)
+    if backward_filtered.dtype != orig_dtype:
+        backward_filtered = backward_filtered.to(orig_dtype)
     return backward_filtered
 
 
@@ -906,7 +928,7 @@ def highpass_biquad(waveform: Tensor, sample_rate: int, cutoff_freq: float, Q: f
     Returns:
         Tensor: Waveform dimension of `(..., time)`
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     cutoff_freq = torch.as_tensor(cutoff_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
@@ -945,7 +967,11 @@ class DifferentiableFIR(torch.autograd.Function):
         n_channel = b_coeffs.size(0)
         b_coeff_flipped = b_coeffs.flip(1).contiguous()
         padded_waveform = F.pad(waveform, (n_order - 1, 0))
-        output = F.conv1d(padded_waveform, b_coeff_flipped.unsqueeze(1), groups=n_channel)
+        if not torch.jit.is_scripting():
+            with _disable_autocast(waveform.device.type):
+                output = F.conv1d(padded_waveform, b_coeff_flipped.unsqueeze(1), groups=n_channel)
+        else:
+            output = F.conv1d(padded_waveform, b_coeff_flipped.unsqueeze(1), groups=n_channel)
         if not torch.jit.is_scripting() and not torch.jit.is_tracing():
             ctx.save_for_backward(waveform, b_coeffs, output)
         return output
@@ -957,19 +983,24 @@ class DifferentiableFIR(torch.autograd.Function):
         n_channel = x.size(1)
         n_order = b_coeffs.size(1)
 
-        db = (
-            F.conv1d(
-                F.pad(x, (n_order - 1, 0)).view(1, n_batch * n_channel, -1),
-                dy.view(n_batch * n_channel, 1, -1),
-                groups=n_batch * n_channel,
+        with _disable_autocast(x.device.type):
+            db = (
+                F.conv1d(
+                    F.pad(x, (n_order - 1, 0)).view(1, n_batch * n_channel, -1),
+                    dy.view(n_batch * n_channel, 1, -1),
+                    groups=n_batch * n_channel,
+                )
+                .view(n_batch, n_channel, -1)
+                .sum(0)
+                .flip(1)
+                if b_coeffs.requires_grad
+                else None
             )
-            .view(n_batch, n_channel, -1)
-            .sum(0)
-            .flip(1)
-            if b_coeffs.requires_grad
-            else None
-        )
-        dx = F.conv1d(F.pad(dy, (0, n_order - 1)), b_coeffs.unsqueeze(1), groups=n_channel) if x.requires_grad else None
+            dx = (
+                F.conv1d(F.pad(dy, (0, n_order - 1)), b_coeffs.unsqueeze(1), groups=n_channel)
+                if x.requires_grad
+                else None
+            )
         return (dx, db)
 
     @staticmethod
@@ -991,7 +1022,11 @@ class DifferentiableIIR(torch.autograd.Function):
         padded_output_waveform = torch.zeros(
             n_batch, n_channel, n_sample_padded, device=waveform.device, dtype=waveform.dtype
         )
-        _lfilter_core_loop(waveform, a_coeff_flipped, padded_output_waveform)
+        if not torch.jit.is_scripting():
+            with _disable_autocast(waveform.device.type):
+                _lfilter_core_loop(waveform, a_coeff_flipped, padded_output_waveform)
+        else:
+            _lfilter_core_loop(waveform, a_coeff_flipped, padded_output_waveform)
         output = padded_output_waveform[:, :, n_order - 1 :]
         if not torch.jit.is_scripting() and not torch.jit.is_tracing():
             ctx.save_for_backward(waveform, a_coeffs_normalized, output)
@@ -1002,18 +1037,19 @@ class DifferentiableIIR(torch.autograd.Function):
         x, a_coeffs_normalized, y = ctx.saved_tensors
         n_channel = x.size(1)
         n_order = a_coeffs_normalized.size(1)
-        tmp = DifferentiableIIR.apply(dy.flip(2).contiguous(), a_coeffs_normalized).flip(2)
-        dx = tmp if x.requires_grad else None
-        da = (
-            -(
-                tmp.transpose(0, 1).reshape(n_channel, 1, -1)
-                @ F.pad(y, (n_order - 1, 0)).unfold(2, n_order, 1).transpose(0, 1).reshape(n_channel, -1, n_order)
+        with _disable_autocast(x.device.type):
+            tmp = DifferentiableIIR.apply(dy.flip(2).contiguous(), a_coeffs_normalized).flip(2)
+            dx = tmp if x.requires_grad else None
+            da = (
+                -(
+                    tmp.transpose(0, 1).reshape(n_channel, 1, -1)
+                    @ F.pad(y, (n_order - 1, 0)).unfold(2, n_order, 1).transpose(0, 1).reshape(n_channel, -1, n_order)
+                )
+                .squeeze(1)
+                .flip(1)
+                if a_coeffs_normalized.requires_grad
+                else None
             )
-            .squeeze(1)
-            .flip(1)
-            if a_coeffs_normalized.requires_grad
-            else None
-        )
         return (dx, da)
 
     @staticmethod
@@ -1085,6 +1121,15 @@ def lfilter(waveform: Tensor, a_coeffs: Tensor, b_coeffs: Tensor, clamp: bool = 
         a_coeffs = a_coeffs.unsqueeze(0)
         b_coeffs = b_coeffs.unsqueeze(0)
 
+    orig_dtype = waveform.dtype
+    compute_dtype = _get_filter_dtype(orig_dtype)
+    if waveform.dtype != compute_dtype:
+        waveform = waveform.to(compute_dtype)
+    if a_coeffs.dtype == torch.float16 or a_coeffs.dtype == torch.bfloat16:
+        a_coeffs = a_coeffs.to(compute_dtype)
+    if b_coeffs.dtype == torch.float16 or b_coeffs.dtype == torch.bfloat16:
+        b_coeffs = b_coeffs.to(compute_dtype)
+
     # pack batch
     shape = waveform.size()
     waveform = waveform.reshape(-1, a_coeffs.shape[0], shape[-1])
@@ -1095,6 +1140,9 @@ def lfilter(waveform: Tensor, a_coeffs: Tensor, b_coeffs: Tensor, clamp: bool = 
 
     # unpack batch
     output = output.reshape(shape[:-1] + output.shape[-1:])
+
+    if output.dtype != orig_dtype:
+        output = output.to(orig_dtype)
 
     return output
 
@@ -1115,7 +1163,7 @@ def lowpass_biquad(waveform: Tensor, sample_rate: int, cutoff_freq: float, Q: fl
     Returns:
         Tensor: Waveform of dimension of `(..., time)`
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     cutoff_freq = torch.as_tensor(cutoff_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
@@ -1387,7 +1435,7 @@ def treble_biquad(
         - http://sox.sourceforge.net/sox.html
         - https://www.w3.org/2011/audio/audio-eq-cookbook.html#APF
     """
-    dtype = waveform.dtype
+    dtype = _get_filter_dtype(waveform.dtype)
     device = waveform.device
     central_freq = torch.as_tensor(central_freq, dtype=dtype, device=device)
     Q = torch.as_tensor(Q, dtype=dtype, device=device)
