@@ -2,10 +2,12 @@
 import itertools
 import math
 import warnings
+from unittest import mock
 
 import numpy as np
 import torch
 import torchaudio.functional as F
+import torchaudio.functional.filtering as filtering
 from parameterized import parameterized
 from scipy import signal
 from torchaudio_unittest.common_utils import (
@@ -225,6 +227,234 @@ class Functional(TestBaseMixin):
             atol=1e-3,
             rtol=1e-3,
         )
+
+    def _skip_if_autocast_unsupported(self, autocast_dtype):
+        if self.device.type == "cuda" and autocast_dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported():
+            self.skipTest("CUDA bfloat16 autocast is not supported on this device")
+
+    @parameterized.expand([(torch.bfloat16,), (torch.float16,)])
+    def test_lfilter_autocast(self, autocast_dtype):
+        self._skip_if_autocast_unsupported(autocast_dtype)
+
+        torch.manual_seed(0)
+        waveform_ref = torch.randn(2, 512, dtype=self.dtype, device=self.device, requires_grad=True)
+        a_ref = torch.tensor([1.0, -0.5, 0.25], dtype=self.dtype, device=self.device, requires_grad=True)
+        b_ref = torch.tensor([0.5, 0.2, 0.1], dtype=self.dtype, device=self.device, requires_grad=True)
+        expected = F.lfilter(waveform_ref, a_ref, b_ref)
+        expected.pow(2).mean().backward()
+
+        for backward_in_autocast in (False, True):
+            waveform = waveform_ref.detach().clone().requires_grad_(True)
+            a_coeffs = a_ref.detach().clone().requires_grad_(True)
+            b_coeffs = b_ref.detach().clone().requires_grad_(True)
+
+            with torch.autocast(device_type=self.device.type, dtype=autocast_dtype):
+                output = F.lfilter(waveform, a_coeffs, b_coeffs)
+                assert torch.is_autocast_enabled(self.device.type)
+                loss = output.pow(2).mean()
+                if backward_in_autocast:
+                    loss.backward()
+            if not backward_in_autocast:
+                loss.backward()
+
+            self.assertEqual(output.dtype, self.dtype)
+            self.assertEqual(output, expected)
+            self.assertEqual(waveform.grad.dtype, self.dtype)
+            self.assertEqual(a_coeffs.grad.dtype, self.dtype)
+            self.assertEqual(b_coeffs.grad.dtype, self.dtype)
+            self.assertEqual(waveform.grad, waveform_ref.grad)
+            self.assertEqual(a_coeffs.grad, a_ref.grad)
+            self.assertEqual(b_coeffs.grad, b_ref.grad)
+
+    @parameterized.expand([(torch.bfloat16,), (torch.float16,)])
+    def test_lfilter_generic_loop_autocast(self, autocast_dtype):
+        self._skip_if_autocast_unsupported(autocast_dtype)
+
+        torch.manual_seed(0)
+        waveform = torch.randn(2, 64, dtype=self.dtype, device=self.device)
+        a_coeffs = torch.tensor([1.0, -0.5, 0.25], dtype=self.dtype, device=self.device)
+        b_coeffs = torch.tensor([0.5, 0.2, 0.1], dtype=self.dtype, device=self.device)
+
+        with mock.patch.object(filtering, "_lfilter_core_loop", filtering._lfilter_core_generic_loop):
+            expected = F.lfilter(waveform, a_coeffs, b_coeffs)
+            with torch.autocast(device_type=self.device.type, dtype=autocast_dtype):
+                output = F.lfilter(waveform, a_coeffs, b_coeffs)
+                assert torch.is_autocast_enabled(self.device.type)
+
+        self.assertEqual(output.dtype, self.dtype)
+        self.assertEqual(output, expected)
+
+    @parameterized.expand([(torch.bfloat16,), (torch.float16,)])
+    def test_biquad_autocast(self, autocast_dtype):
+        self._skip_if_autocast_unsupported(autocast_dtype)
+
+        torch.manual_seed(0)
+        sample_rate = 44100
+        waveform = torch.randn(2, 512, dtype=self.dtype, device=self.device)
+        cases = [
+            lambda w: F.highpass_biquad(w, sample_rate, sample_rate / 10, 1.5),
+            lambda w: F.lowpass_biquad(w, sample_rate, 1000.0, 0.707),
+            lambda w: F.allpass_biquad(w, sample_rate, 1000.0, 0.707),
+            lambda w: F.band_biquad(w, sample_rate, 1000.0, 0.707, noise=False),
+            lambda w: F.band_biquad(w, sample_rate, 1000.0, 0.707, noise=True),
+            lambda w: F.bandpass_biquad(w, sample_rate, 1000.0, 0.707, const_skirt_gain=False),
+            lambda w: F.bandpass_biquad(w, sample_rate, 1000.0, 0.707, const_skirt_gain=True),
+            lambda w: F.bandreject_biquad(w, sample_rate, 1000.0, 0.707),
+            lambda w: F.bass_biquad(w, sample_rate, 6.0, 100.0, 0.707),
+            lambda w: F.treble_biquad(w, sample_rate, 6.0, 3000.0, 0.707),
+            lambda w: F.equalizer_biquad(w, sample_rate, 1000.0, 3.0, 0.707),
+            lambda w: F.deemph_biquad(w, sample_rate),
+            lambda w: F.riaa_biquad(w, sample_rate),
+            lambda w: F.biquad(w, 0.5, 0.2, 0.1, 1.0, -0.5, 0.25),
+        ]
+
+        for fn in cases:
+            expected = fn(waveform)
+            with torch.autocast(device_type=self.device.type, dtype=autocast_dtype):
+                output = fn(waveform)
+            self.assertEqual(output.dtype, self.dtype)
+            self.assertEqual(output, expected)
+
+        w_ref = waveform.clone().requires_grad_(True)
+        cf_ref = torch.tensor(4410.0, dtype=self.dtype, device=self.device, requires_grad=True)
+        F.highpass_biquad(w_ref, sample_rate, cf_ref, 1.5).pow(2).mean().backward()
+
+        w_ac = waveform.clone().requires_grad_(True)
+        cf_ac = torch.tensor(4410.0, dtype=self.dtype, device=self.device, requires_grad=True)
+        with torch.autocast(device_type=self.device.type, dtype=autocast_dtype):
+            y_ac = F.highpass_biquad(w_ac, sample_rate, cf_ac, 1.5)
+        y_ac.pow(2).mean().backward()
+        self.assertEqual(w_ac.grad, w_ref.grad)
+        self.assertEqual(cf_ac.grad, cf_ref.grad)
+
+    @parameterized.expand([(torch.bfloat16,), (torch.float16,)])
+    def test_filtfilt_autocast(self, autocast_dtype):
+        self._skip_if_autocast_unsupported(autocast_dtype)
+
+        torch.manual_seed(0)
+        waveform_ref = torch.randn(2, 256, dtype=self.dtype, device=self.device, requires_grad=True)
+        a_coeffs = torch.tensor([1.0, -0.5, 0.25], dtype=self.dtype, device=self.device)
+        b_coeffs = torch.tensor([0.5, 0.2, 0.1], dtype=self.dtype, device=self.device)
+        expected = F.filtfilt(waveform_ref, a_coeffs, b_coeffs)
+        expected.pow(2).mean().backward()
+
+        waveform = waveform_ref.detach().clone().requires_grad_(True)
+        with torch.autocast(device_type=self.device.type, dtype=autocast_dtype):
+            output = F.filtfilt(waveform, a_coeffs, b_coeffs)
+        output.pow(2).mean().backward()
+
+        self.assertEqual(output.dtype, self.dtype)
+        self.assertEqual(output, expected)
+        self.assertEqual(waveform.grad, waveform_ref.grad)
+
+    @parameterized.expand([(torch.bfloat16,), (torch.float16,)])
+    def test_lfilter_low_precision(self, low_dtype):
+        torch.manual_seed(0)
+        waveform = torch.randn(2, 256, dtype=low_dtype, device=self.device, requires_grad=True)
+        a_coeffs = torch.tensor([1.0, -0.5, 0.25], dtype=low_dtype, device=self.device, requires_grad=True)
+        b_coeffs = torch.tensor([0.5, 0.2, 0.1], dtype=low_dtype, device=self.device, requires_grad=True)
+
+        output = F.lfilter(waveform, a_coeffs, b_coeffs)
+        expected = F.lfilter(waveform.detach().float(), a_coeffs.detach().float(), b_coeffs.detach().float()).to(
+            low_dtype
+        )
+
+        self.assertEqual(output.dtype, low_dtype)
+        assert torch.isfinite(output).all()
+        self.assertEqual(output, expected)
+
+        output.pow(2).mean().backward()
+        self.assertEqual(waveform.grad.dtype, low_dtype)
+        self.assertEqual(a_coeffs.grad.dtype, low_dtype)
+        self.assertEqual(b_coeffs.grad.dtype, low_dtype)
+        assert torch.isfinite(waveform.grad).all()
+        assert torch.isfinite(a_coeffs.grad).all()
+        assert torch.isfinite(b_coeffs.grad).all()
+
+        # Mixed precision: low-precision waveform with float32 coefficients, and vice versa
+        a_f32 = a_coeffs.detach().float()
+        b_f32 = b_coeffs.detach().float()
+        mixed_out = F.lfilter(waveform.detach(), a_f32, b_f32)
+        self.assertEqual(mixed_out.dtype, low_dtype)
+        self.assertEqual(mixed_out, expected)
+
+        w_self = waveform.detach().to(self.dtype)
+        mixed_coeff_out = F.lfilter(w_self, a_coeffs.detach(), b_coeffs.detach())
+        self.assertEqual(mixed_coeff_out.dtype, self.dtype)
+        expected_self = F.lfilter(w_self, a_coeffs.detach().to(self.dtype), b_coeffs.detach().to(self.dtype))
+        self.assertEqual(mixed_coeff_out, expected_self)
+
+        # 2D coefficients with batching=False and clamp=False
+        a_2d = torch.tensor([[1.0, -0.5, 0.25], [1.0, -0.3, 0.1]], dtype=low_dtype, device=self.device)
+        b_2d = torch.tensor([[0.5, 0.2, 0.1], [0.4, 0.3, 0.2]], dtype=low_dtype, device=self.device)
+        out_2d = F.lfilter(waveform.detach(), a_2d, b_2d, clamp=False, batching=False)
+        self.assertEqual(out_2d.dtype, low_dtype)
+        self.assertEqual(out_2d.shape, (2, 2, 256))
+        assert torch.isfinite(out_2d).all()
+
+    @parameterized.expand([(torch.bfloat16,), (torch.float16,)])
+    def test_biquad_low_precision(self, low_dtype):
+        torch.manual_seed(0)
+        sample_rate = 44100
+        waveform = torch.randn(2, 256, dtype=low_dtype, device=self.device)
+        waveform_f32 = waveform.float()
+
+        # Include numerical-hazard frequencies:
+        # - 12000 Hz overflows 2*pi*f in float16 (>65504) if computed in float16
+        # - 100 Hz rounds cos(w0) to 1.0 in bfloat16/float16, zeroing lowpass_biquad
+        # - riaa_biquad at 44100 Hz collapses 1 + a1 + a2 to 0 in bfloat16
+        cases = [
+            lambda w: F.highpass_biquad(w, sample_rate, 12000.0, 0.707),
+            lambda w: F.lowpass_biquad(w, sample_rate, 100.0, 0.707),
+            lambda w: F.allpass_biquad(w, sample_rate, 1000.0, 0.707),
+            lambda w: F.band_biquad(w, sample_rate, 100.0, 0.707, noise=False),
+            lambda w: F.band_biquad(w, sample_rate, 100.0, 0.707, noise=True),
+            lambda w: F.bandpass_biquad(w, sample_rate, 1000.0, 0.707, const_skirt_gain=False),
+            lambda w: F.bandpass_biquad(w, sample_rate, 1000.0, 0.707, const_skirt_gain=True),
+            lambda w: F.bandreject_biquad(w, sample_rate, 1000.0, 0.707),
+            lambda w: F.bass_biquad(w, sample_rate, 6.0, 100.0, 0.707),
+            lambda w: F.treble_biquad(w, sample_rate, 6.0, 3000.0, 0.707),
+            lambda w: F.equalizer_biquad(w, sample_rate, 1000.0, 3.0, 0.707),
+            lambda w: F.deemph_biquad(w, sample_rate),
+            lambda w: F.riaa_biquad(w, sample_rate),
+            lambda w: F.biquad(w, 0.5, 0.2, 0.1, 1.0, -0.5, 0.25),
+        ]
+
+        for fn in cases:
+            output = fn(waveform)
+            expected = fn(waveform_f32).to(low_dtype)
+            self.assertEqual(output.dtype, low_dtype)
+            assert torch.isfinite(output).all()
+            self.assertEqual(output, expected)
+
+        # Autograd through low-precision waveform and learnable cutoff frequency
+        w_grad = waveform.clone().requires_grad_(True)
+        cutoff_grad = torch.tensor(4410.0, dtype=low_dtype, device=self.device, requires_grad=True)
+        y = F.highpass_biquad(w_grad, sample_rate, cutoff_grad, 1.5)
+        self.assertEqual(y.dtype, low_dtype)
+        y.pow(2).mean().backward()
+        self.assertEqual(w_grad.grad.dtype, low_dtype)
+        self.assertEqual(cutoff_grad.grad.dtype, low_dtype)
+        assert torch.isfinite(w_grad.grad).all()
+        assert torch.isfinite(cutoff_grad.grad).all()
+
+    @parameterized.expand([(torch.bfloat16,), (torch.float16,)])
+    def test_filtfilt_low_precision(self, low_dtype):
+        torch.manual_seed(0)
+        waveform = torch.randn(2, 256, dtype=low_dtype, device=self.device, requires_grad=True)
+        a_coeffs = torch.tensor([1.0, -0.5, 0.25], dtype=low_dtype, device=self.device)
+        b_coeffs = torch.tensor([0.5, 0.2, 0.1], dtype=low_dtype, device=self.device)
+
+        output = F.filtfilt(waveform, a_coeffs, b_coeffs)
+        expected = F.filtfilt(waveform.detach().float(), a_coeffs.float(), b_coeffs.float()).to(low_dtype)
+
+        self.assertEqual(output.dtype, low_dtype)
+        assert torch.isfinite(output).all()
+        self.assertEqual(output, expected)
+
+        output.pow(2).mean().backward()
+        self.assertEqual(waveform.grad.dtype, low_dtype)
+        assert torch.isfinite(waveform.grad).all()
 
     @parameterized.expand([(0.0,), (1.0,), (2.0,), (3.0,)])
     def test_spectrogram_grad_at_zero(self, power):
