@@ -17,7 +17,7 @@ _LIB_DIR = Path(__file__).parent.parent / "lib"
 
 
 def _load_lib(lib: str) -> bool:
-    """Load extension module
+    """Load extension module.
 
     Note:
         In case `torchaudio` is deployed with `pex` format, the library file
@@ -35,17 +35,18 @@ def _load_lib(lib: str) -> bool:
             is deployed with pex format, thus the shared library file is
             in a non-standard location.).
             If the library file is found but there is an issue loading the library,
-            (such as missing dependency) then this function raises the exception as-is.
+            (such as missing dependency) then this function raises an exception.
 
     Raises:
         Exception:
             If the library file is found, but there is an issue loading the library file,
-            (when underlying `ctype.DLL` throws an exception), this function will pass
-            the exception as-is, instead of catching it and returning bool.
-            The expected case is `OSError` thrown by `ctype.DLL` when a dynamic dependency
+            (when underlying `ctypes.CDLL` throws an exception), this function raises
+            an exception instead of returning bool.
+            The expected case is `OSError` thrown by `ctypes.CDLL` when a dynamic dependency
             is not found.
             This behavior was chosen because the expected failure case is not recoverable.
-            If a dependency is missing, then users have to install it.
+            If a dependency is missing, then users have to install it. When the CUDA runtime
+            is missing, include guidance on selecting an appropriate TorchAudio build.
     """
     suffix = ".pyd" if os.name == "nt" else ".so"
     paths = list(_LIB_DIR.glob(f"{lib}*{suffix}"))
@@ -53,7 +54,19 @@ def _load_lib(lib: str) -> bool:
         return False
     if len(paths) > 1:
         warnings.warn(f"Expected a single file path to {lib}, got {paths=}")
-    torch.ops.load_library(paths[0])
+    try:
+        torch.ops.load_library(paths[0])
+    except OSError as error:
+        # PyTorch wraps the underlying dynamic loader error as the cause.
+        message = str(error.__cause__ or error)
+        if "libcudart.so" not in message or "No such file or directory" not in message:
+            raise
+        raise OSError(
+            f"{error}\nTorchAudio could not find the CUDA runtime library. "
+            "If you are using CPU or a non-CUDA accelerator, install the CPU-only TorchAudio wheel "
+            "compatible with your PyTorch installation. Otherwise, install compatible CUDA-enabled builds. "
+            "See https://pytorch.org/audio/main/installation.html."
+        ) from error
     return True
 
 
